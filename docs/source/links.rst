@@ -177,6 +177,7 @@
 .. _Normalized Root Mean Squared Error: https://onlinelibrary.wiley.com/doi/abs/10.1111/1365-2478.12109
 .. _Generalized Dice Score: https://arxiv.org/abs/1707.03237
 .. _Hausdorff Distance: https://en.wikipedia.org/wiki/Hausdorff_distance
+.. _Average Surface Distance: https://docs.monai.io/en/stable/metrics.html#average-surface-distance
 .. _averaging curve objects: https://scikit-learn.org/stable/auto_examples/model_selection/plot_roc.html
 .. _Procrustes Disparity: https://en.wikipedia.org/wiki/Procrustes_analysis
 .. _Cluster Accuracy: https://arxiv.org/abs/2206.07579

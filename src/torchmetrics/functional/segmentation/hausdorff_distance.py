@@ -27,6 +27,7 @@ def _hausdorff_distance_validate_args(
     spacing: Optional[Union[Tensor, list[float]]] = None,
     directed: bool = False,
     input_format: Literal["one-hot", "index", "mixed"] = "one-hot",
+    percentile: Optional[float] = None,
 ) -> None:
     """Validate the arguments of `hausdorff_distance` function."""
     if num_classes <= 0:
@@ -45,6 +46,8 @@ def _hausdorff_distance_validate_args(
         raise ValueError(
             f"Expected argument `input_format` to be one of 'one-hot', 'index', 'mixed', but got {input_format}."
         )
+    if percentile is not None and not (isinstance(percentile, (int, float)) and 0 <= percentile <= 100):
+        raise ValueError(f"Expected argument `percentile` to be `None` or a number in [0, 100], but got {percentile}.")
 
 
 def hausdorff_distance(
@@ -56,6 +59,7 @@ def hausdorff_distance(
     spacing: Optional[Union[Tensor, list[float]]] = None,
     directed: bool = False,
     input_format: Literal["one-hot", "index", "mixed"] = "one-hot",
+    percentile: Optional[float] = None,
 ) -> Tensor:
     """Calculate `Hausdorff Distance`_ for semantic segmentation.
 
@@ -71,6 +75,9 @@ def hausdorff_distance(
         input_format: What kind of input the function receives.
             Choose between ``"one-hot"`` for one-hot encoded tensors, ``"index"`` for index tensors
             or ``"mixed"`` for one one-hot encoded and one index tensor
+        percentile: if given, a number between 0 and 100. The given percentile of the surface distances is used
+            instead of their maximum, e.g. ``percentile=95`` gives the 95th percentile Hausdorff distance (HD95). For
+            the undirected distance it is the larger of the percentiles in the two directions.
 
     Returns:
         Hausdorff Distance for each class and batch element
@@ -87,7 +94,9 @@ def hausdorff_distance(
                 [2.0000, 2.8284, 2.0000, 2.2361]])
 
     """
-    _hausdorff_distance_validate_args(num_classes, include_background, distance_metric, spacing, directed, input_format)
+    _hausdorff_distance_validate_args(
+        num_classes, include_background, distance_metric, spacing, directed, input_format, percentile
+    )
 
     preds, target = _segmentation_inputs_format(preds, target, include_background, num_classes, input_format)
 
@@ -103,5 +112,17 @@ def hausdorff_distance(
                 spacing=spacing,
                 symmetric=not directed,
             )
-            distances[b, c] = torch.max(dist) if directed else torch.max(dist[0].max(), dist[1].max())  # type: ignore
+            if directed:
+                distances[b, c] = _reduce_surface_distance(dist, percentile)  # type: ignore[arg-type]
+            else:
+                distances[b, c] = torch.max(
+                    _reduce_surface_distance(dist[0], percentile), _reduce_surface_distance(dist[1], percentile)
+                )
     return distances
+
+
+def _reduce_surface_distance(distances: Tensor, percentile: Optional[float] = None) -> Tensor:
+    """Reduce surface distances to their maximum, or to the given percentile."""
+    if percentile is None:
+        return distances.max()
+    return torch.quantile(distances, percentile / 100)

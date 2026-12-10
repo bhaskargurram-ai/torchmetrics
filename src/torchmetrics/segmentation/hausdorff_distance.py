@@ -64,6 +64,9 @@ class HausdorffDistance(Metric):
         input_format: What kind of input the function receives.
             Choose between ``"one-hot"`` for one-hot encoded tensors, ``"index"`` for index tensors
             or ``"mixed"`` for one one-hot encoded and one index tensor
+        percentile: if given, a number between 0 and 100. The given percentile of the surface distances is used
+            instead of their maximum, e.g. ``percentile=95`` gives the 95th percentile Hausdorff distance (HD95). For
+            the undirected distance it is the larger of the percentiles in the two directions.
         kwargs: Additional keyword arguments, see :ref:`Metric kwargs` for more info.
 
     Example:
@@ -93,11 +96,12 @@ class HausdorffDistance(Metric):
         spacing: Optional[Union[Tensor, list[float]]] = None,
         directed: bool = False,
         input_format: Literal["one-hot", "index", "mixed"] = "one-hot",
+        percentile: Optional[float] = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         _hausdorff_distance_validate_args(
-            num_classes, include_background, distance_metric, spacing, directed, input_format
+            num_classes, include_background, distance_metric, spacing, directed, input_format, percentile
         )
         self.num_classes = num_classes
         self.include_background = include_background
@@ -105,6 +109,7 @@ class HausdorffDistance(Metric):
         self.spacing = spacing
         self.directed = directed
         self.input_format = input_format
+        self.percentile = percentile
         self.add_state("score", default=torch.tensor(0.0), dist_reduce_fx="sum")
         self.add_state("total", default=torch.tensor(0), dist_reduce_fx="sum")
 
@@ -119,6 +124,7 @@ class HausdorffDistance(Metric):
             spacing=self.spacing,
             directed=self.directed,
             input_format=self.input_format,
+            percentile=self.percentile,
         )
         self.score += score.sum()
         self.total += score.numel()

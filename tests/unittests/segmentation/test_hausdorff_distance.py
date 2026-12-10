@@ -220,6 +220,84 @@ class TestHausdorffDistance3D(MetricTester):
         )
 
 
+@pytest.mark.parametrize(
+    ("inputs", "spacing"), [(_inputs1, None), (_inputs1, [2.0, 0.5]), (_inputs_3d, None), (_inputs_3d, [1.0, 2.0, 0.5])]
+)
+@pytest.mark.parametrize("distance_metric", ["euclidean", "chessboard", "taxicab"])
+@pytest.mark.parametrize("directed", [True, False])
+@pytest.mark.parametrize("percentile", [50, 95])
+class TestHausdorffDistancePercentile(MetricTester):
+    """Test the percentile Hausdorff distance (e.g. HD95)."""
+
+    atol = 1e-5
+
+    @pytest.mark.parametrize("ddp", [pytest.param(True, marks=pytest.mark.DDP), False])
+    def test_hausdorff_distance_percentile_class(self, inputs, spacing, distance_metric, directed, percentile, ddp):
+        """Test class implementation of metric with a percentile."""
+        if spacing is not None and distance_metric != "euclidean":
+            pytest.skip("Spacing is only supported for Euclidean distance metric.")
+        preds, target = inputs
+        self.run_class_metric_test(
+            ddp=ddp,
+            preds=preds,
+            target=target,
+            metric_class=HausdorffDistance,
+            reference_metric=partial(
+                reference_metric,
+                input_format="one-hot",
+                distance_metric=distance_metric,
+                directed=directed,
+                spacing=spacing,
+                percentile=percentile,
+                reduce=True,
+            ),
+            metric_args={
+                "num_classes": NUM_CLASSES,
+                "distance_metric": distance_metric,
+                "directed": directed,
+                "spacing": spacing,
+                "percentile": percentile,
+            },
+        )
+
+    def test_hausdorff_distance_percentile_functional(self, inputs, spacing, distance_metric, directed, percentile):
+        """Test functional implementation of metric with a percentile."""
+        if spacing is not None and distance_metric != "euclidean":
+            pytest.skip("Spacing is only supported for Euclidean distance metric.")
+        preds, target = inputs
+        self.run_functional_metric_test(
+            preds=preds,
+            target=target,
+            metric_functional=hausdorff_distance,
+            reference_metric=partial(
+                reference_metric,
+                input_format="one-hot",
+                distance_metric=distance_metric,
+                directed=directed,
+                spacing=spacing,
+                percentile=percentile,
+                reduce=False,
+            ),
+            metric_args={
+                "num_classes": NUM_CLASSES,
+                "distance_metric": distance_metric,
+                "directed": directed,
+                "spacing": spacing,
+                "percentile": percentile,
+            },
+        )
+
+
+@pytest.mark.parametrize("percentile", [-1, 101, "95"])
+def test_hausdorff_distance_percentile_raises_error(percentile):
+    """Check that a percentile outside [0, 100] raises an error."""
+    preds = torch.randint(0, 2, (1, 1, 8, 8))
+    with pytest.raises(ValueError, match="Expected argument `percentile` to be `None` or a number in"):
+        hausdorff_distance(preds, preds, num_classes=1, percentile=percentile)
+    with pytest.raises(ValueError, match="Expected argument `percentile` to be `None` or a number in"):
+        HausdorffDistance(num_classes=1, percentile=percentile)
+
+
 def test_hausdorff_distance_raises_error():
     """Check that metric raises appropriate errors."""
     preds, target = _inputs1
