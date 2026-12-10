@@ -58,6 +58,14 @@ class RetrievalMAP(RetrievalMetric):
 
         ignore_index: Ignore predictions where the target is equal to this number.
         top_k: Consider only the top k elements for each query (default: ``None``, which considers them all)
+        normalization:
+            What the sum of the precisions at the ranks of the relevant documents of a query is divided by:
+
+            - ``'retrieved'``: the number of relevant documents in the top ``top_k`` (default)
+            - ``'relevant'``: the number of all relevant documents of the query, which is the ``map_cut``
+              measure of ``trec_eval``
+
+            Both give the same result when ``top_k`` is ``None``.
         aggregation:
             Specify how to aggregate over indexes. Can either a custom callable function that takes in a single tensor
             and returns a scalar value or one of the following strings:
@@ -76,6 +84,8 @@ class RetrievalMAP(RetrievalMetric):
             If ``ignore_index`` is not `None` or an integer.
         ValueError:
             If ``top_k`` is not ``None`` or not an integer greater than 0.
+        ValueError:
+            If ``normalization`` is not one of ``'retrieved'`` or ``'relevant'``.
 
     Example:
         >>> from torch import tensor
@@ -101,6 +111,7 @@ class RetrievalMAP(RetrievalMetric):
         ignore_index: Optional[int] = None,
         top_k: Optional[int] = None,
         aggregation: Union[Literal["mean", "median", "min", "max"], Callable] = "mean",
+        normalization: Literal["retrieved", "relevant"] = "retrieved",
         **kwargs: Any,
     ) -> None:
         super().__init__(
@@ -113,9 +124,14 @@ class RetrievalMAP(RetrievalMetric):
         if top_k is not None and not isinstance(top_k, int) and top_k <= 0:
             raise ValueError(f"Argument ``top_k`` has to be a positive integer or None, but got {top_k}")
         self.k = top_k
+        if normalization not in ("retrieved", "relevant"):
+            raise ValueError(
+                f"Argument ``normalization`` has to be either 'retrieved' or 'relevant', but got {normalization}."
+            )
+        self.normalization = normalization
 
     def _metric(self, preds: Tensor, target: Tensor) -> Tensor:
-        return retrieval_average_precision(preds, target, top_k=self.k)
+        return retrieval_average_precision(preds, target, top_k=self.k, normalization=self.normalization)
 
     def plot(
         self, val: Optional[Union[Tensor, Sequence[Tensor]]] = None, ax: Optional[_AX_TYPE] = None

@@ -38,12 +38,20 @@ from unittests.retrieval.helpers import (
 seed_all(42)
 
 
-def _average_precision_at_k(target: np.ndarray, preds: np.ndarray, top_k: Optional[int] = None):
-    """Wrap reference metric to account for top_k argument."""
+def _average_precision_at_k(
+    target: np.ndarray, preds: np.ndarray, top_k: Optional[int] = None, normalization: str = "retrieved"
+):
+    """Wrap reference metric to account for top_k and normalization arguments."""
     assert target.shape == preds.shape
     assert len(target.shape) == 1
     top_k = top_k or len(preds)
     idx = np.argsort(preds, axis=0)[::-1][:top_k]
+    if normalization == "relevant":
+        # trec_eval ``map_cut``: precisions at the relevant ranks within the cut-off, summed and divided by the
+        # number of all relevant documents of the query
+        relevant = target[idx] > 0
+        precisions = np.cumsum(relevant) / np.arange(1, len(relevant) + 1)
+        return precisions[relevant].sum() / (target > 0).sum()
     target, preds = target[idx], preds[idx]
     return sk_average_precision_score(target, preds)
 
@@ -89,6 +97,7 @@ class TestMAP(RetrievalMetricTester):
     @pytest.mark.parametrize("ddp", [pytest.param(True, marks=pytest.mark.DDP), False])
     @pytest.mark.parametrize("empty_target_action", ["skip", "neg", "pos"])
     @pytest.mark.parametrize("top_k", [None, 1, 4, 10])
+    @pytest.mark.parametrize("normalization", ["retrieved", "relevant"])
     @pytest.mark.parametrize(**_default_metric_class_input_arguments_ignore_index)
     def test_class_metric_ignore_index(
         self,
@@ -98,9 +107,15 @@ class TestMAP(RetrievalMetricTester):
         target: Tensor,
         empty_target_action: str,
         top_k: int,
+        normalization: str,
     ):
         """Test class implementation of metric with ignore_index argument."""
-        metric_args = {"empty_target_action": empty_target_action, "ignore_index": -100, "top_k": top_k}
+        metric_args = {
+            "empty_target_action": empty_target_action,
+            "ignore_index": -100,
+            "top_k": top_k,
+            "normalization": normalization,
+        }
 
         self.run_class_metric_test(
             ddp=ddp,
@@ -114,7 +129,8 @@ class TestMAP(RetrievalMetricTester):
 
     @pytest.mark.parametrize(**_default_metric_functional_input_arguments)
     @pytest.mark.parametrize("top_k", [None, 1, 4, 10])
-    def test_functional_metric(self, preds: Tensor, target: Tensor, top_k: int):
+    @pytest.mark.parametrize("normalization", ["retrieved", "relevant"])
+    def test_functional_metric(self, preds: Tensor, target: Tensor, top_k: int, normalization: str):
         """Test functional implementation of metric."""
         self.run_functional_metric_test(
             preds=preds,
@@ -123,6 +139,7 @@ class TestMAP(RetrievalMetricTester):
             reference_metric=_average_precision_at_k,
             metric_args={},
             top_k=top_k,
+            normalization=normalization,
         )
 
     @pytest.mark.parametrize(**_default_metric_class_input_arguments)
@@ -188,3 +205,31 @@ class TestMAP(RetrievalMetricTester):
         metric = RetrievalMAP()
         result = metric(preds, target, indexes=indexes)
         assert result == 0.0, f"Expected MAP to be 0.0, got {result}"
+
+
+@pytest.mark.parametrize(
+    ("preds", "target", "top_k", "expected"),
+    [
+        # expected values are trec_eval ``map_cut`` (computed with pytrec_eval)
+        ([0.9, 0.8, 0.2, 0.1], [1, 0, 1, 1], 2, 1 / 3),
+        ([0.9, 0.8, 0.7, 0.6, 0.5, 0.4], [0, 1, 0, 0, 1, 1], 3, 1 / 6),
+        ([0.5, 0.4, 0.3, 0.2, 0.1], [1, 1, 0, 1, 0], 5, 11 / 12),
+        ([0.6, 0.5, 0.4, 0.3, 0.2, 0.1], [0, 0, 0, 0, 1, 1], 4, 0.0),
+    ],
+)
+def test_map_relevant_normalization_matches_trec_eval(preds: list, target: list, top_k: int, expected: float):
+    """Test that ``normalization='relevant'`` divides by all relevant documents, as trec_eval ``map_cut`` does."""
+    preds, target = torch.tensor(preds), torch.tensor(target)
+    result = retrieval_average_precision(preds, target, top_k=top_k, normalization="relevant")
+    assert torch.allclose(result, torch.tensor(expected))
+    metric = RetrievalMAP(top_k=top_k, normalization="relevant")
+    result = metric(preds, target, indexes=torch.zeros_like(target))
+    assert torch.allclose(result, torch.tensor(expected))
+
+
+def test_map_invalid_normalization():
+    """Test that an unknown ``normalization`` raises an error."""
+    with pytest.raises(ValueError, match="Argument ``normalization`` has to be either"):
+        RetrievalMAP(normalization="trec")
+    with pytest.raises(ValueError, match="Argument ``normalization`` has to be either"):
+        retrieval_average_precision(torch.tensor([0.5]), torch.tensor([1]), normalization="trec")
